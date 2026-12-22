@@ -107,6 +107,12 @@ assert_template_renders() {
             json_data="${json_data} \"${name}\": \"${value}\""
         fi
     done
+    # Config-template renders get a neutral host and user, so the template's
+    # primary-host detection cannot supply a profile a test forgot to name (FLP-047).
+    if [[ "${template}" == ".chezmoi.toml.tmpl" ]]; then
+        if [ "${first}" = true ]; then first=false; else json_data="${json_data}, "; fi
+        json_data="${json_data} \"chezmoi\": {\"hostname\": \"test-host\", \"username\": \"tester\"}"
+    fi
     json_data="${json_data} }"
 
     export CHEZMOI_INPUT_FILE="${DOTFILES_SOURCE_DIR}/${template}"

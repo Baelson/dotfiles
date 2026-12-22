@@ -49,18 +49,92 @@ fi
 # the whole apply — the dotfiles/config still need to land. The 2026-06-09
 # partial-install run had 25 deps fail under a broken Homebrew and the bare
 # `brew bundle` errexit killed the entire run).
-if [[ -f "${HOME}/Brewfile" ]]; then
-    echo "🍺 Running brew bundle (best-effort)..."
-    cd "${HOME}"
-    bundle_rc=0
-    brew bundle </dev/null || bundle_rc=$?
-    if [[ "${bundle_rc}" -ne 0 ]]; then
-        echo "⚠️  Some Brewfile entries failed (exit ${bundle_rc}). Bootstrap continues; dotfiles/config still applied." >&2
-        echo "    Re-run after fixing Homebrew:  brew bundle --file ~/Brewfile" >&2
-        # Surface which formulae are still missing (brew bundle already printed details above).
-        brew bundle check --file "${HOME}/Brewfile" </dev/null 2>/dev/null | grep -i 'need to be installed' >&2 || true
+# Multi-user Mac: Homebrew supports ONE owner per prefix. When another account
+# owns it, run brew as that owner (sudo -H -u) rather than taking it over.
+BREW_PREFIX="$(brew --prefix)"
+BREW_OWNER="$(stat -f %Su "${BREW_PREFIX}" 2>/dev/null || true)"
+ME="$(id -un)"
+DELEGATE=""
+if [[ -n "${BREW_OWNER}" && "${BREW_OWNER}" != "root" && "${BREW_OWNER}" != "${ME}" ]]; then
+    DELEGATE="${BREW_OWNER}"
+fi
+
+# run_brew ARGS… — brew as the prefix owner when delegating, else as me. cd /
+# because the owner can't read this account's home (0700) and brew needs a
+# readable cwd; sudo resets the environment, so the MAS skip list is passed
+# explicitly.
+run_brew() {
+    if [[ -n "${DELEGATE}" ]]; then
+        ( cd / && sudo -H -u "${DELEGATE}" env HOMEBREW_BUNDLE_MAS_SKIP="${HOMEBREW_BUNDLE_MAS_SKIP:-}" \
+            "${BREW_PREFIX}/bin/brew" "$@" )
     else
-        echo "✅ Package installation completed"
+        brew "$@"
+    fi
+}
+
+if [[ -f "${HOME}/Brewfile" ]]; then
+    BREWFILE="${HOME}/Brewfile"
+    if [[ -n "${DELEGATE}" ]]; then
+        echo "ℹ️  Homebrew is owned by '${DELEGATE}'; running brew bundle as that user (sudo may prompt)."
+        if ! sudo -v; then
+            echo "⚠️  sudo unavailable (no tty or declined) — skipping brew bundle. Re-run: chezmoi apply --force" >&2
+            DELEGATE_SKIP=1
+        fi
+        # The owner can't read this account's home, so hand it a world-readable
+        # copy. VS Code extensions are per-user and stay with this account. App
+        # Store apps are dropped: they land in the shared /Applications, the
+        # owner's own runs already install them, and `mas` running as the owner
+        # from this account's login session is untested (it hangs without a
+        # signed-in session).
+        BREWFILE="$(mktemp /tmp/Brewfile.XXXXXX)"
+        grep -v -e '^vscode ' -e '^mas ' "${HOME}/Brewfile" > "${BREWFILE}"
+        chmod 644 "${BREWFILE}"
+    fi
+    if [[ "${DELEGATE_SKIP:-0}" -ne 1 ]]; then
+        echo "🍺 Running brew bundle (best-effort)..."
+        cd "${HOME}"
+        bundle_rc=0
+        run_brew bundle --file="${BREWFILE}" </dev/null || bundle_rc=$?
+        if [[ "${bundle_rc}" -ne 0 ]]; then
+            echo "⚠️  Some Brewfile entries failed (exit ${bundle_rc}). Bootstrap continues; dotfiles/config still applied." >&2
+            echo "    Re-run after fixing Homebrew:  chezmoi apply --force" >&2
+            # Surface which formulae are still missing (brew bundle already printed details above).
+            run_brew bundle check --file="${BREWFILE}" </dev/null 2>/dev/null | grep -i 'need to be installed' >&2 || true
+        else
+            echo "✅ Package installation completed"
+        fi
+
+        # Fonts must be system-wide (/Library/Fonts) so every account sees them.
+        # The Brewfile's cask_args only applies to a FRESH install: bundle upgrades
+        # an installed cask with a bare `brew upgrade --cask`, which reuses the
+        # cask's saved config. So a font installed before the switch stays in its
+        # installer's ~/Library/Fonts. Reinstalling with --fontdir moves it and
+        # records the new dir for later upgrades.
+        while IFS= read -r font; do
+            [[ -n "${font}" ]] || continue
+            font_cfg="${BREW_PREFIX}/Caskroom/${font}/.metadata/config.json"
+            [[ -f "${font_cfg}" ]] || continue
+            if ! grep -q '"explicit":{[^}]*"fontdir":"/Library/Fonts"' "${font_cfg}"; then
+                echo "🔤 Moving ${font} to /Library/Fonts (shared by all accounts)"
+                run_brew reinstall --cask --fontdir=/Library/Fonts "${font}" </dev/null \
+                    || echo "⚠️  Could not move ${font}; run: brew reinstall --cask --fontdir=/Library/Fonts ${font}" >&2
+            fi
+        done <<< "$(sed -n "s/^cask ['\"]\(font-[^'\"]*\)['\"].*/\1/p" "${BREWFILE}")"
+    fi
+    if [[ -n "${DELEGATE}" ]]; then
+        command rm -f "${BREWFILE}"
+        # Per-user VS Code extensions, installed as this account.
+        CODE_CLI="/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
+        VSCODE_EXTS="$(sed -n 's/^vscode "\([^"]*\)".*/\1/p' "${HOME}/Brewfile")"
+        if [[ -n "${VSCODE_EXTS}" ]]; then
+            if [[ -x "${CODE_CLI}" ]]; then
+                while IFS= read -r ext; do
+                    "${CODE_CLI}" --install-extension "${ext}" </dev/null >/dev/null || echo "⚠️  VS Code extension ${ext} failed" >&2
+                done <<< "${VSCODE_EXTS}"
+            else
+                echo "⏭️  VS Code not installed — skipping its extensions for '${ME}'."
+            fi
+        fi
     fi
 else
     echo "⚠️  Brewfile not found at ${HOME}/Brewfile"
@@ -71,8 +145,10 @@ fi
 # Clean up old packages and caches (not in ephemeral environments).
 # Non-fatal: a cleanup hiccup must not fail the apply.
 echo "🧹 Cleaning up..."
-brew cleanup </dev/null || true
-brew autoremove </dev/null || true
+if [[ "${DELEGATE_SKIP:-0}" -ne 1 ]]; then
+    run_brew cleanup </dev/null || true
+    run_brew autoremove </dev/null || true
+fi
 {{- end }}
 
 echo "✅ Package management completed"

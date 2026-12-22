@@ -116,6 +116,25 @@ else
 fi
 
 # -----------------------------------------------------------------------------
+# Step 2b: machine profile: primary, work, household or devbox.
+#
+# The config template resolves the profile itself where it can (a stored
+# profile, CHEZMOI_PROFILE, its own host detection). chezmoi init runs with
+# stdin on /dev/null below, so it cannot ask; ask here, on /dev/tty, when a
+# terminal is attached and nothing has named a profile yet. With no terminal,
+# init fails and names CHEZMOI_PROFILE: pipe it in as
+#   curl -fsSL …/setup.sh | CHEZMOI_PROFILE=household bash
+# -----------------------------------------------------------------------------
+
+if [[ -z "${CHEZMOI_PROFILE:-}" ]] \
+    && ! grep -qE '^ +profile = ' "${HOME}/.config/chezmoi/chezmoi.toml" 2>/dev/null \
+    && { : </dev/tty; } 2>/dev/null; then
+    printf 'Machine profile for this Mac [primary/work/household/devbox]: ' >/dev/tty
+    IFS= read -r CHEZMOI_PROFILE </dev/tty || CHEZMOI_PROFILE=""
+    export CHEZMOI_PROFILE
+fi
+
+# -----------------------------------------------------------------------------
 # Step 3: chezmoi init — unauthenticated HTTPS clone (repo is public).
 #
 # `--use-builtin-git=on` sidesteps the xcode-select git stub on bare macOS

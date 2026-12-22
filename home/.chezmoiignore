@@ -18,6 +18,14 @@
 # it — exclude by exact target path so it never lands in ~/Library/.../Claude/.
 Library/Application Support/Claude/README.md
 
+# Folders managed only where they already exist (names come from template data).
+{{ range (dig "ignore_unless_present" list .) -}}
+{{ if not (stat (joinPath $.chezmoi.homeDir .)) -}}
+{{ . }}
+{{ . }}/**
+{{ end -}}
+{{ end -}}
+
 # ── Editor temp files (any depth) ───────────────────
 **/*.swp
 **/*.swo
@@ -76,13 +84,12 @@ Brewfile
 .local/bin/__pycache__
 .local/bin/**/__pycache__
 
+
 # ── Primary-Mac-only (Mac "your-primary-host") ─────────
 # Secondary Macs skip these. Claude Desktop JSON is templated
-# (private_claude_desktop_config.json.tmpl), NOT ignored — softeria-m365
-# MCP entry drops out on secondary Macs only.
+# (private_claude_desktop_config.json.tmpl), NOT ignored.
 {{ if not (and (hasKey . "is_primary") .is_primary) -}}
 # open-cursor-global-workspace.sh references the local ~/Git layout (primary-only).
-# (ms365-mcp wrappers fully retired 2026-06-12 — the softeria-m365 MCP was removed.)
 .local/bin/open-cursor-global-workspace.sh
 
 # GUI apps (config dirs + app-support)
@@ -90,4 +97,21 @@ Brewfile
 {.cursor,.gitkraken}/**
 Library/Application Support/{Cursor,Postman}
 Library/Application Support/{Cursor,Postman}/**
+{{- end }}
+
+
+
+# ── Minimal personal set: household and devbox (FLP-047) ──────────────
+# Design docs/plans/2026-10-19-machine-install-profiles-design.md section 4.4.
+# SSH private keys stay on the primary Mac; public keys, config and
+# known_hosts still apply. Claude memory stays too; rules, hooks and settings
+# still apply. The sync hook's `chezmoi add` skips these paths with a warning,
+# so these Macs cannot write memory back either.
+{{ if has (dig "profile" "" .) (list "household" "devbox") -}}
+.ssh/id_ed25519
+.ssh/id_rsa
+.claude/memory
+.claude/memory/**
+.claude/projects/*/memory
+.claude/projects/*/memory/**
 {{- end }}

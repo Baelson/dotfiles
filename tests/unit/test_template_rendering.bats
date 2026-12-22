@@ -22,7 +22,7 @@ teardown() {
 
 # .chezmoi.toml.tmpl Template Rendering Tests
 @test "TEMPLATE-1: chezmoi config renders for default personal environment" {
-    test_template_rendering ".chezmoi.toml.tmpl" "ephemeral=false" "headless=false" "personal=true" "work=false" "hostname=test-mac"
+    test_template_rendering ".chezmoi.toml.tmpl" "ephemeral=false" "headless=false" "personal=true" "work=false" "hostname=test-mac" "profile=household"
     assert_chezmoi_success
 
     # Should have correct data section
@@ -47,7 +47,7 @@ teardown() {
 }
 
 @test "TEMPLATE-2: chezmoi config renders for work environment" {
-    test_template_rendering ".chezmoi.toml.tmpl" "ephemeral=false" "headless=false" "personal=false" "work=true" "hostname=work-laptop"
+    test_template_rendering ".chezmoi.toml.tmpl" "ephemeral=false" "headless=false" "personal=false" "work=true" "hostname=work-laptop" "profile=work"
     assert_chezmoi_success
 
     [[ "$output" == *"work = true"* ]] || return 1
@@ -56,7 +56,7 @@ teardown() {
 }
 
 @test "TEMPLATE-3: chezmoi config renders for ephemeral environment" {
-    test_template_rendering ".chezmoi.toml.tmpl" "ephemeral=true" "headless=false" "personal=false" "work=false" "hostname=ci-runner"
+    test_template_rendering ".chezmoi.toml.tmpl" "ephemeral=true" "headless=false" "personal=false" "work=false" "hostname=ci-runner" "profile=household"
     assert_chezmoi_success
 
     [[ "$output" == *"ephemeral = true"* ]] || return 1
@@ -66,11 +66,57 @@ teardown() {
 }
 
 @test "TEMPLATE-4: chezmoi config renders for headless environment" {
-    test_template_rendering ".chezmoi.toml.tmpl" "ephemeral=false" "headless=true" "personal=false" "work=false" "hostname=server-01"
+    test_template_rendering ".chezmoi.toml.tmpl" "ephemeral=false" "headless=true" "personal=false" "work=false" "hostname=server-01" "profile=devbox"
     assert_chezmoi_success
 
     [[ "$output" =~ "headless = true" ]] || return 1
     [[ "$output" =~ "ephemeral = false" ]]
+}
+
+@test "TEMPLATE-23: CHEZMOI_HEADLESS env seam sets headless; persisted data still wins" {
+    # No headless key in the data, stdin not a tty: only the env seam decides.
+    CHEZMOI_HEADLESS=1 test_template_rendering ".chezmoi.toml.tmpl" "ephemeral=false" "personal=true" "work=false" "profile=household"
+    local on_status="$status" on_out="$output"
+    CHEZMOI_HEADLESS=0 test_template_rendering ".chezmoi.toml.tmpl" "ephemeral=false" "personal=true" "work=false" "profile=household"
+    local zero_out="$output"
+    test_template_rendering ".chezmoi.toml.tmpl" "ephemeral=false" "personal=true" "work=false" "profile=household"
+    local unset_out="$output"
+    # A persisted [data] headless beats the env (same precedence as is_primary/mas).
+    CHEZMOI_HEADLESS=1 test_template_rendering ".chezmoi.toml.tmpl" "ephemeral=false" "headless=false" "personal=true" "work=false" "profile=household"
+    local persisted_out="$output"
+
+    [ "$on_status" -eq 0 ] \
+        && [[ "$on_out" == *"headless = true"* ]] \
+        && [[ "$zero_out" == *"headless = false"* ]] \
+        && [[ "$unset_out" == *"headless = false"* ]] \
+        && [[ "$persisted_out" == *"headless = false"* ]]
+}
+
+
+@test "TEMPLATE-26: Claude plugin bootstrap runs on headless, skips on ephemeral" {
+    local tmpl=".chezmoiscripts/darwin/run_onchange_after_bootstrap-claude-plugins.sh.tmpl"
+    test_template_rendering "$tmpl" "ephemeral=false" "headless=true" "personal=true" "work=false"
+    local headless_out="$output"
+    test_template_rendering "$tmpl" "ephemeral=true" "headless=false" "personal=true" "work=false"
+    local ephemeral_out="$output"
+
+    [[ "$headless_out" != *"skipping Claude plugin bootstrap"* ]] \
+        && [[ "$headless_out" == *"claude plugins marketplace add"* ]] \
+        && [[ "$ephemeral_out" == *"Ephemeral environment — skipping Claude plugin bootstrap"* ]]
+}
+
+@test "TEMPLATE-24: headless keeps tmux and the shell externals dot_zshrc loads" {
+    test_template_rendering "Brewfile.tmpl" "ephemeral=false" "headless=true" "personal=true" "work=false" "hostname=server"
+    local brew_out="$output"
+    test_template_rendering ".chezmoiexternal.toml.tmpl" "ephemeral=false" "headless=true" "personal=true" "work=false"
+    local ext_out="$output"
+
+    [[ "$brew_out" == *"brew 'tmux'"* ]] \
+        && [[ "$brew_out" != *"cask '"* ]] \
+        && [[ "$brew_out" != *"mas '"* ]] \
+        && [[ "$ext_out" == *'".local/share/oh-my-zsh"'* ]] \
+        && [[ "$ext_out" == *'".local/share/antigen"'* ]] \
+        && [[ "$ext_out" == *'".local/share/dircolors"'* ]]
 }
 
 # Brewfile.tmpl Template Rendering Tests
@@ -173,6 +219,13 @@ teardown() {
 
     # Should include work-specific apps
     [[ "$output" =~ "mas 'Slack" ]] || return 1
+    # Shared personal-and-work App Store apps (owner decision 2026-10-14, FLP-047)
+    [[ "$output" =~ "mas 'OmniFocus" ]] || return 1
+    [[ "$output" =~ "mas 'OneDrive" ]] || return 1
+    [[ "$output" =~ "cask 'obsidian'" ]] || return 1
+    # Personal-only App Store apps stay off a work Mac
+    [[ ! "$output" =~ "mas 'MacFamilyTree" ]] || return 1
+    [[ ! "$output" =~ "mas 'Messenger" ]] || return 1
 
     # Should NOT include personal apps
     [[ ! "$output" =~ "cask 'discord'" ]] || return 1
@@ -356,11 +409,11 @@ teardown() {
 
 @test "TEMPLATE-21: Templates render without errors for all environment combinations" {
     local environments=(
-        "ephemeral=true headless=true personal=false work=false hostname=test-host"
-        "ephemeral=true headless=false personal=false work=false hostname=test-host"
-        "ephemeral=false headless=true personal=false work=false hostname=test-host"
-        "ephemeral=false headless=false personal=true work=false hostname=test-host"
-        "ephemeral=false headless=false personal=false work=true hostname=test-host"
+        "ephemeral=true headless=true personal=false work=false hostname=test-host profile=household"
+        "ephemeral=true headless=false personal=false work=false hostname=test-host profile=household"
+        "ephemeral=false headless=true personal=false work=false hostname=test-host profile=household"
+        "ephemeral=false headless=false personal=true work=false hostname=test-host profile=household"
+        "ephemeral=false headless=false personal=false work=true hostname=test-host profile=household"
     )
 
     local templates=(

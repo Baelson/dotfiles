@@ -15,22 +15,20 @@ Environment Variables Explained:
   * true: Installs minimal packages, skips GUI apps, no MAS apps
   * false: Full installation with GUI apps and persistent configuration
 
+- profile: what this Mac gets: primary, work, household or devbox (FLP-047).
+  Resolved in order: an existing [data] value, CHEZMOI_PROFILE, host
+  detection, the private host map, the work-laptop/corp hostname rule, then a
+  prompt. With no terminal, init fails and names CHEZMOI_PROFILE.
+  personal, work and is_primary derive from it.
+
 - headless: System without GUI/desktop environment (servers, SSH-only)
-  * true: CLI tools only, no desktop apps or GUI configuration
-  * false: Full GUI applications and desktop preferences
+  * Derives false for every profile; CHEZMOI_HEADLESS=1 sets it on any init.
+    The shell stack (oh-my-zsh, antigen, dircolors, tmux) still installs:
+    dot_zshrc loads it unconditionally and an SSH-only Mac needs tmux most.
 
-- personal: Personal vs work machine differentiation
-  * true: Personal apps (gaming, social, creative tools)
-  * false: Work-focused apps only, minimal personal tools
-
-- work: Automatically detected based on hostname patterns
-  * true: Work-specific apps, corporate tools, limited personal apps
-  * false: Full personal setup with all applications
-
-- mas: Mac App Store apps (opt-in, requires Apple ID login)
-  * true: Install MAS apps (requires interactive Apple ID sign-in)
-  * false (default): Skip MAS apps for fully non-interactive bootstrap
-  * Override: CHEZMOI_MAS=true chezmoi apply
+- mas: this Mac may run the Mac App Store CLI.
+  * Derives true; CHEZMOI_MAS=0 turns it off (VMs, no Apple ID signed in).
+  * A config written before profiles keeps its mas value.
 
 - skip_flaky_casks: Omit casks whose installers are known to fail in some
   contexts (today: zoom, which fails on `--no-graphics` tart VMs with a
@@ -38,11 +36,12 @@ Environment Variables Explained:
   * Override: CHEZMOI_SKIP_FLAKY_CASKS=true chezmoi apply
 
 Customization:
-To override automatic detection, run:
-  chezmoi init --data ephemeral=true
-  chezmoi init --data headless=true
-  CHEZMOI_MAS=true chezmoi apply                 # enable MAS apps
+  CHEZMOI_PROFILE=devbox chezmoi init            # any stdin
+  CHEZMOI_HEADLESS=1 chezmoi init                # any stdin
+  CHEZMOI_MAS=0 chezmoi init                     # keep App Store apps off
+  CHEZMOI_LOCAL_AI_SHELL=1 chezmoi init          # iTerm2 AI uses the local server
   CHEZMOI_SKIP_FLAKY_CASKS=true chezmoi apply    # skip zoom etc. in VM E2E
+  A value set by hand in [data] wins once the config has a profile.
 */}}
 
 {{/* Default Environment Values */}}
@@ -50,61 +49,104 @@ To override automatic detection, run:
 {{- $headless := false -}}
 {{- $personal := true -}}
 {{- $work := false -}}
-{{- $mas := false -}}
+{{- $mas := true -}}
 {{- $is_primary := false -}}
+{{- $secondary_account := false -}}
 {{- $skip_flaky_casks := false -}}
+{{- $host_profile := "" -}}
+{{- $valid_profiles := list "primary" "work" "household" "devbox" -}}
 
-{{/* Automatic Work Environment Detection */}}
+{{/* Generic work-host rule: a work-laptop hostname, or any hostname containing
+     "corp". Since FLP-047 it is a fallback that names the work profile only
+     when no earlier step resolved one (see the profile block below). */}}
 {{- $hostname := .chezmoi.hostname -}}
-{{- if or (eq $hostname "work-laptop") (contains "corp" $hostname) -}}
-{{-   $work = true -}}
-{{-   $personal = false -}}
+{{- $corp_host := or (eq $hostname "work-laptop") (contains "corp" $hostname) -}}
+
+{{/* Primary-machine detection: the owning account on the primary personal
+     Mac (Mac, hostname "your-primary-host") is the primary profile. The hostname
+     literal is the detection target; fork users should change it to their own
+     primary-Mac hostname. Multi-account: any other account there is a
+     secondary_account (read-only: no sync write-back). */}}
+
+{{/* Machine profile (FLP-047; design docs/plans/2026-10-19-machine-install-profiles-design.md,
+     sections 4.1 to 4.3). First match wins: an existing [data] profile,
+     CHEZMOI_PROFILE, the host detection above, the private host map
+     .host-profiles.yaml (absent from the public copy, so the stat skips it),
+     the generic work-host rule, then a prompt. With no terminal to prompt on,
+     init fails rather than guess: CHEZMOI_PROFILE is the only headless seam. */}}
+{{- $profile := "" -}}
+{{- if hasKey . "profile" -}}
+{{-   $profile = .profile -}}
+{{- else if env "CHEZMOI_PROFILE" -}}
+{{-   $profile = env "CHEZMOI_PROFILE" -}}
+{{- else if $host_profile -}}
+{{-   $profile = $host_profile -}}
+{{- end -}}
+{{- if and (not $profile) (stat (joinPath .chezmoi.sourceDir ".host-profiles.yaml")) -}}
+{{-   $profile = get (include ".host-profiles.yaml" | fromYaml) $hostname -}}
+{{- end -}}
+{{- if and (not $profile) $corp_host -}}
+{{-   $profile = "work" -}}
+{{- end -}}
+{{- if not $profile -}}
+{{-   if stdinIsATTY -}}
+{{-     $profile = promptChoice "Machine profile" $valid_profiles -}}
+{{-   else -}}
+{{-     fail "No machine profile for this Mac, and no terminal to ask on. Set CHEZMOI_PROFILE to primary, work, household or devbox, then re-run chezmoi init." -}}
+{{-   end -}}
+{{- end -}}
+{{- if not (has $profile $valid_profiles) -}}
+{{-   fail (printf "Machine profile %q is not one of: primary, work, household, devbox." $profile) -}}
 {{- end -}}
 
-{{/* Primary-machine detection — gates apps/configs that should only land
-     on the primary personal Mac (Mac, hostname "your-primary-host"), not on
-     shared family Macs. The hostname literal is the detection target;
-     fork users should change it to their own primary-Mac hostname. */}}
+{{/* Settings derived from the profile (design section 4.1). headless derives
+     false and mas true for every profile, so their defaults above hold. */}}
+{{- $is_primary = eq $profile "primary" -}}
+{{- $work = eq $profile "work" -}}
+{{- $personal = not $work -}}
 
-{{/* Override + persistence for is_primary (mirrors the CHEZMOI_MAS pattern).
-     Precedence: existing config data / env seam beats hostname detection.
-     Set CHEZMOI_IS_PRIMARY=1 on the first `chezmoi init` to mark a machine as
-     the primary without renaming it; the value then persists in [data] and the
-     hasKey branch carries it forward on later inits. */}}
-{{- if hasKey . "is_primary" -}}
+{{/* Overrides. A config with no profile key predates profiles (design section
+     4.3): its is_primary, headless, personal and work values were answers to
+     old questions, not overrides, so they are ignored and re-derived. ephemeral
+     and mas carry over either way (mas: owner ruling 2026-10-20, so a Mac that
+     never ran mas does not start to). Env seams apply in both cases. */}}
+{{- $legacy := not (hasKey . "profile") -}}
+{{- if and (not $legacy) (hasKey . "is_primary") -}}
 {{-   $is_primary = .is_primary -}}
-{{- else if env "CHEZMOI_IS_PRIMARY" -}}
-{{-   $is_primary = true -}}
+{{- end -}}
+{{/* A secondary account is never primary, even if a config says so. */}}
+{{- if $secondary_account -}}
+{{-   $is_primary = false -}}
 {{- end -}}
 
-{{/* Interactive Prompts (only when connected to terminal) */}}
-{{/* Logic: Check for direct data override first, then prompt if interactive, otherwise default */}}
 {{- if hasKey . "ephemeral" -}}
 {{-   $ephemeral = .ephemeral -}}
 {{- else if stdinIsATTY -}}
 {{-   $ephemeral = promptBool "Is this an ephemeral environment" -}}
 {{- end -}}
 
-{{- if hasKey . "headless" -}}
+{{/* CHEZMOI_HEADLESS is the non-interactive seam for CI, VMs and SSH-only
+     boxes. Any value but 0/false/no means true. */}}
+{{- if and (not $legacy) (hasKey . "headless") -}}
 {{-   $headless = .headless -}}
-{{- else if stdinIsATTY -}}
-{{-   $headless = promptBool "Is this a headless environment" -}}
+{{- else if env "CHEZMOI_HEADLESS" -}}
+{{-   $headless = not (has (lower (env "CHEZMOI_HEADLESS")) (list "0" "false" "no")) -}}
 {{- end -}}
 
-{{- if hasKey . "personal" -}}
+{{- if and (not $legacy) (hasKey . "personal") -}}
 {{-   $personal = .personal -}}
 {{- end -}}
 
-{{- if hasKey . "work" -}}
+{{- if and (not $legacy) (hasKey . "work") -}}
 {{-   $work = .work -}}
 {{- end -}}
 
+{{/* CHEZMOI_MAS=0 (or false/no) keeps mas off on a fresh init: VMs and Macs
+     with no Apple ID signed in. Any other value means true. */}}
 {{- if hasKey . "mas" -}}
 {{-   $mas = .mas -}}
 {{- else if env "CHEZMOI_MAS" -}}
-{{-   $mas = true -}}
-{{- else -}}
-{{-   $mas = $is_primary -}}
+{{-   $mas = not (has (lower (env "CHEZMOI_MAS")) (list "0" "false" "no")) -}}
 {{- end -}}
 
 {{- if hasKey . "skip_flaky_casks" -}}
@@ -113,19 +155,48 @@ To override automatic detection, run:
 {{-   $skip_flaky_casks = true -}}
 {{- end -}}
 
+{{/* remote_sessions: start Claude remote-control sessions at login (the
+     com.baelson.claude-remote-sessions LaunchAgent). On by default for the
+     primary Mac and the work profile. CHEZMOI_REMOTE_SESSIONS=1 on the first
+     init turns it on for any other Mac; the value then persists in [data]. */}}
+{{- $remote_sessions := or $is_primary $work -}}
+{{- if hasKey . "remote_sessions" -}}
+{{-   $remote_sessions = .remote_sessions -}}
+{{- else if env "CHEZMOI_REMOTE_SESSIONS" -}}
+{{-   $remote_sessions = not (has (lower (env "CHEZMOI_REMOTE_SESSIONS")) (list "0" "false" "no")) -}}
+{{- end -}}
+
+{{/* local_ai_shell: point iTerm2's AI settings at this Mac's local shell server
+     (127.0.0.1:8094, the Local-AI-Infra LaunchAgent) instead of Anthropic
+     (FLP-054). On by default for the primary Mac. CHEZMOI_LOCAL_AI_SHELL=1 (or 0)
+     on any init sets it, overriding a stored value; the value then persists in
+     [data]. With no env var, the stored value wins. The env check comes first
+     because a stored false from an earlier init otherwise made the env var
+     useless (the Mac mini, 2026-12-20). */}}
+{{- $local_ai_shell := $is_primary -}}
+{{- if env "CHEZMOI_LOCAL_AI_SHELL" -}}
+{{-   $local_ai_shell = not (has (lower (env "CHEZMOI_LOCAL_AI_SHELL")) (list "0" "false" "no")) -}}
+{{- else if hasKey . "local_ai_shell" -}}
+{{-   $local_ai_shell = .local_ai_shell -}}
+{{- end -}}
+
 sourceDir = "{{ .chezmoi.homeDir }}/.local/share/chezmoi"
 {{- if stat (joinPath .chezmoi.homeDir ".config/chezmoi/key.txt") }}
 encryption = "age"
 {{- end }}
 
 [data]
+    profile = {{ $profile | quote }}
     ephemeral = {{ $ephemeral }}
     headless = {{ $headless }}
     personal = {{ $personal }}
     work = {{ $work }}
     mas = {{ $mas }}
     is_primary = {{ $is_primary }}
+    secondary_account = {{ $secondary_account }}
     skip_flaky_casks = {{ $skip_flaky_casks }}
+    remote_sessions = {{ $remote_sessions }}
+    local_ai_shell = {{ $local_ai_shell }}
     hostname = {{ $hostname | quote }}
 
 # Encryption settings (only active when age key is provisioned)
@@ -137,8 +208,8 @@ encryption = "age"
 
 # Git settings
 [git]
-    autoCommit = true
-    autoPush = true
+    autoCommit = {{ not $secondary_account }}
+    autoPush = {{ not $secondary_account }}
 
 {{- if stat (joinPath .chezmoi.homeDir ".local/bin/bcomp-wrapper.sh") }}
 

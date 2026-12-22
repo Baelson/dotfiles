@@ -14,15 +14,17 @@
 
 set -euo pipefail
 
-{{- if or .ephemeral .headless }}
-echo "⏭️  Headless/ephemeral environment — skipping Claude plugin bootstrap"
+{{- /* Headless still runs: it only needs the CLI, and a headless Mac's
+     settings.json enables plugins whose marketplaces only this script adds. */}}
+{{- if .ephemeral }}
+echo "⏭️  Ephemeral environment — skipping Claude plugin bootstrap"
 exit 0
 {{- end }}
 
 # Skip if Claude CLI is not installed
 if ! command -v claude >/dev/null 2>&1; then
     echo "⏭️  Claude Code CLI not found — skipping plugin bootstrap"
-    echo "💡 Install Claude Code first: npm install -g @anthropic-ai/claude-code"
+    echo "💡 Install Claude Code first: curl -fsSL https://claude.ai/install.sh | bash"
     exit 0
 fi
 
@@ -84,8 +86,9 @@ SKIPPED=0
 FAILED=0
 
 for plugin in "${PLUGINS[@]}"; do
-    plugin_name="${plugin%%@*}"
-    if claude plugins list 2>/dev/null | grep -q "${plugin_name}"; then
+    # Exact id match: each listed plugin line ends in its name@marketplace. A
+    # substring match on the bare name skipped "se" because "superpowers" holds it.
+    if claude plugins list 2>/dev/null | awk '{print $NF}' | grep -qxF -- "${plugin}"; then
         SKIPPED=$((SKIPPED + 1))
         continue
     fi

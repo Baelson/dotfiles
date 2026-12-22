@@ -40,3 +40,6 @@
 [credential "https://gist.github.com"]
 	helper =
 	helper = !/opt/homebrew/bin/gh auth git-credential
+[include]
+	# Per-profile overrides (a work identity); git ignores a missing file.
+	path = ~/.gitconfig.work

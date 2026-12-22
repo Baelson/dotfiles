@@ -69,10 +69,8 @@ brew 'fd'               # Simple, fast and user-friendly alternative to find    
 brew 'fzf'              # Command-line fuzzy finder written in Go                               -- https://github.com/junegunn/fzf
 brew 'ripgrep'          # Search tool like grep and The Silver Searcher                         -- https://github.com/BurntSushi/ripgrep
 brew 'tree'             # Display directories as trees (with optional color/HTML output)        -- http://mama.indstate.edu/users/ice/tree/
-{{- if not .headless }}
-brew 'tmux'             # Terminal multiplexer                                                  -- https://github.com/tmux/tmux
+brew 'tmux'             # Terminal multiplexer (kept on headless: an SSH-only Mac needs it most) -- https://github.com/tmux/tmux
 brew 'steipete/tap/tmuxwatch'  # Live tmux dashboard with Bubble Tea UI                         -- https://github.com/steipete/tmuxwatch
-{{- end }}
 brew 'zsh-completions'  # Additional completion definitions for zsh-users                       -- https://github.com/zsh-users/zsh-completions
 
 # Programming languages and tools
@@ -126,6 +124,10 @@ brew 'summarize'            # Multi-modal AI tool to extract and summarize conte
 
 {{- if not .headless }}
 # GUI Applications (non-headless environments)
+# Font casks install system-wide so every macOS account on the Mac sees them
+# (the default, ~/Library/Fonts, is per-user: the Nerd Font was invisible to a
+# second account). /Library/Fonts is writable by the admin group.
+cask_args fontdir: "/Library/Fonts"
 
 # Fonts (required for p10k/tmux status line glyphs)
 cask 'font-meslo-lg-nerd-font'  # Meslo Nerd Font — Powerline glyphs for p10k and tmux          -- https://github.com/ryanoasis/nerd-fonts
@@ -136,13 +138,11 @@ cask 'chatgpt'              # OpenAI's official ChatGPT desktop app             
 cask 'claude'               # Anthropic's official Claude AI desktop app                        -- https://claude.ai/download
 cask 'iterm2'               # Terminal emulator as alternative to Apple's Terminal app          -- https://iterm2.com/
 cask 'itermai'              # Enable generative AI features in iTerm2                           -- https://iterm2.com/ai-plugin.html
+cask 'moom'                # Window manager; settings applied by configure-macos-defaults       -- https://manytricks.com/moom/
 cask 'obsidian'             # Knowledge base in local folder of plain text Markdown files       -- https://obsidian.md/
 cask 'postman'              # Collaboration platform for API development                        -- https://www.postman.com/
 cask 'sublime-text'         # Text editor for code, markup and prose                            -- https://www.sublimetext.com/
 cask 'visual-studio-code'   # Open-source code editor                                           -- https://code.visualstudio.com/
-{{- if and .work $is_primary }}
-cask 'webex-meetings'       # Video communication and virtual meeting platform (work, primary host) -- https://www.webex.com/
-{{- end }}
 {{- if not $skip_flaky_casks }}
 cask 'orbstack'             # Fast, lightweight Docker & Linux on macOS (primary runtime)       -- https://orbstack.dev/
 cask 'zoom'                 # Video communication and virtual meeting platform                  -- https://www.zoom.us/
@@ -177,6 +177,11 @@ mas 'Slack (4.45.64)', id: 803453959
 
 {{- if and (not .ephemeral) $mas }}
 # App Store applications (requires: CHEZMOI_MAS=true)
+{{- if or .personal .work }}
+# Personal and work MAS apps
+mas 'OmniFocus (4.6.1)', id: 1542143627
+mas 'OneDrive (25.140.0720)', id: 823766827
+{{- end }}
 {{- if .personal }}
 # Cross-machine MAS apps
 mas 'Amphetamine (5.3.2)', id: 937984704
@@ -188,8 +193,6 @@ mas 'Microsoft OneNote (16.100)', id: 784801555
 mas 'Microsoft PowerPoint (16.100)', id: 462062816
 mas 'Microsoft Word (16.98)', id: 462054704
 mas 'Numbers (14.4)', id: 361304891
-mas 'OmniFocus (4.6.1)', id: 1542143627
-mas 'OneDrive (25.140.0720)', id: 823766827
 mas 'Pages (14.4)', id: 361309726
 # mas 'Pixelmator Pro (3.7)', id: 1289583905
 mas 'Boop (1.4.0)', id: 1518425043

@@ -160,20 +160,6 @@ fi
 
 
 
-############################################
-###             Open Claw                ###
-############################################
-# openclaw completions
-if [[ -r ${HOME}/.openclaw/completions/openclaw.zsh ]]; then
-    source "${HOME}/.openclaw/completions/openclaw.zsh"
-fi
-
-# OpenClaw Gateway (LaunchDaemon management)
-# alias ocgw-restart='sudo launchctl kickstart -k system/ai.openclaw.gateway'
-# alias ocgw-stop='sudo launchctl bootout system/ai.openclaw.gateway'
-# alias ocgw-start='sudo launchctl bootstrap system /Library/LaunchDaemons/ai.openclaw.gateway.plist'
-# alias ocgw-status='sudo launchctl print system/ai.openclaw.gateway 2>&1 | grep -E "^\s+(state|pid) ="; openclaw gateway health'
-# alias ocgw-reboot='sudo fdesetup authrestart'
 
 
 ############################################
@@ -214,11 +200,26 @@ alias du="du -kh"    # Makes a more readable output.
 alias df="df -kTh"
 alias tree="tree -Csuh"    #  Nice alternative to "recursive ls" ...
 
+# Multi-user Mac: Homebrew supports one owner per prefix. From any other account,
+# run mutating brew commands as the owner; read-only ones run directly.
+brew() {
+    local prefix="${HOMEBREW_PREFIX:-/opt/homebrew}"
+    local owner
+    owner="$(stat -f %Su "${prefix}" 2>/dev/null)"
+    if [[ -z "${owner}" || "${owner}" == "${USER}" || "${owner}" == "root" ]]; then
+        command brew "$@"
+        return
+    fi
+    case "${1:-}" in
+        ""|shellenv|--prefix|--version|-v|--cellar|--repository|--caskroom|config|list|ls|info|search|desc|deps|uses|leaves|outdated|home|help|commands)
+            command brew "$@" ;;
+        *)
+            ( cd / && sudo -H -u "${owner}" "${prefix}/bin/brew" "$@" ) ;;
+    esac
+}
+
 # pushd shortcuts
 alias icloud="pushd ~/Library/Mobile\ Documents/com~apple~CloudDocs/"   # pushd to iCloud Drive
-alias box="pushd ~/Library/CloudStorage/Box-Box/"                       # pushd to Box Drive
-alias onedrive="pushd ~/Library/CloudStorage/OneDrive-Personal/"        # pushd to OneDrive
-alias aia="pushd ~/Git/Work/AI-Agents"                                  # pushd to AI-Agents MO projects
 
 # git alias'
 alias gdd="git difftool --dir-diff --no-symlinks"
@@ -230,6 +231,25 @@ alias glppg="git log --graph --pretty=format:'%C(yellow)%h%C(reset) %<(60,trunc)
 # TODO: Inline commands to set `--name`. Default would be `cwd_YYYY-MM-DD_HH-mm-ss-TZ` in 24h current timezone
 alias ccd="claude --dangerously-skip-permissions --resume"
 alias ccad="claude --allow-dangerously-skip-permissions --permission-mode auto --resume"
+
+# claude: choose the Claude account by folder. When claude-account-dir is on PATH
+# (a private helper, not in the public repo), it names the CLAUDE_CONFIG_DIR for
+# the working directory, and a directory it does not map runs with that variable
+# unset. A refusal starts nothing. Without the helper, claude runs unchanged.
+# The aliases above go through this too. Bypass it with: command claude
+claude() {
+  local cfg=""
+  if (( ! ${+commands[claude-account-dir]} )); then
+    command claude "$@"
+    return
+  fi
+  cfg="$(claude-account-dir --path "${PWD}")" || return 1
+  if [[ -n "${cfg}" ]]; then
+    CLAUDE_CONFIG_DIR="${cfg}" command claude "$@"
+  else
+    env -u CLAUDE_CONFIG_DIR claude "$@"
+  fi
+}
 
 # chezmoi alias'
 alias cm="chezmoi"
@@ -263,5 +283,16 @@ fi
 
 # To customize prompt, run `p10k configure` or edit ~/.p10k.zsh.
 [[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
+
+
+############################################
+###       Per-profile additions          ###
+############################################
+# Files in ~/.zshrc.d/*.zsh are sourced last. The personal profile installs
+# personal.zsh there; a work profile installs none of it.
+for _zshrc_d in "${HOME}"/.zshrc.d/*.zsh(N); do
+    source "${_zshrc_d}"
+done
+unset _zshrc_d
 
 

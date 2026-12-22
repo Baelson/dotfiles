@@ -4,8 +4,9 @@
 # These are upstream framework code, not personal configuration.
 # chezmoi handles download, extraction, and periodic refresh automatically.
 # Force refresh: chezmoi apply -R
-
-{{- if not .headless }}
+#
+# Not gated on .headless: dot_zshrc sources all three unconditionally, so
+# skipping them on a headless Mac broke every login shell.
 
 [".local/share/oh-my-zsh"]
     type = "archive"
@@ -27,5 +28,3 @@
     exact = true
     stripComponents = 1
     refreshPeriod = "672h"
-
-{{- end }}

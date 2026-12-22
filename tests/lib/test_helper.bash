@@ -163,6 +163,12 @@ test_template_rendering() {
             json_data="${json_data} \"${var_name}\": \"${var_value}\""
         fi
     done
+    # Config-template renders get a neutral host and user, so the template's
+    # primary-host detection cannot supply a profile a test forgot to name (FLP-047).
+    if [[ "${template_file}" == ".chezmoi.toml.tmpl" ]]; then
+        if [ "${first}" = true ]; then first=false; else json_data="${json_data}, "; fi
+        json_data="${json_data} \"chezmoi\": {\"hostname\": \"test-host\", \"username\": \"tester\"}"
+    fi
     json_data="${json_data} }"
 
     # Test template rendering with chezmoi using override-data

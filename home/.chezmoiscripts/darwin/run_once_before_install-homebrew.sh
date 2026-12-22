@@ -66,11 +66,32 @@ set -euo pipefail
 # count check, so it is bash-3.2 + `set -u` safe) and zsh-safe (the real run is
 # zsh; the BATS lib-only source is bash).
 # -----------------------------------------------------------------------------
+brew_prefix_owner() {
+    # Echo the account that owns the Homebrew prefix ($1). Separate function so
+    # a test can override it after the lib-only source (tests can't chown).
+    stat -f %Su "$1" 2>/dev/null || true
+}
+
 brew_health_check() {
-    local prefix arch
+    local prefix arch owner me
     local problems=()
     prefix="$(brew --prefix 2>/dev/null || true)"
     arch="$(uname -m 2>/dev/null || echo unknown)"
+
+    # 0) Multi-user Mac: another account owns the prefix. Homebrew supports one
+    #    owner per prefix, so installs delegate to that owner (sudo -u) instead
+    #    of taking the prefix over. Never suggest `chown` here — run from the
+    #    second account, it would break Homebrew for the owner.
+    BREW_DELEGATE_OWNER=""
+    if [[ -n "${prefix}" && -e "${prefix}" ]]; then
+        owner="$(brew_prefix_owner "${prefix}")"
+        me="$(id -un 2>/dev/null || true)"
+        if [[ -n "${owner}" && "${owner}" != "root" && -n "${me}" && "${owner}" != "${me}" ]]; then
+            BREW_DELEGATE_OWNER="${owner}"
+            echo "ℹ️  Homebrew at ${prefix} is owned by '${owner}'. Installs from '${me}' delegate via: sudo -H -u ${owner} brew …" >&2
+            return 0
+        fi
+    fi
 
     # 1) Does brew even run? A stale brew on a newer macOS throws
     #    MacOSVersionError on every invocation.
@@ -239,6 +260,10 @@ brew_health_check || BREW_HEALTHY=0
 if [[ "${BREW_HEALTHY}" -eq 1 ]]; then
     if command -v age >/dev/null 2>&1; then
         echo "✅ age already installed at $(command -v age)"
+    elif [[ -n "${BREW_DELEGATE_OWNER:-}" ]]; then
+        echo "🔐 Installing age as '${BREW_DELEGATE_OWNER}' (prefix owner; sudo may prompt)"
+        ( cd / && sudo -H -u "${BREW_DELEGATE_OWNER}" "$(brew --prefix)/bin/brew" install age ) </dev/null \
+            || echo "⚠️  Delegated 'brew install age' failed — chezmoi uses built-in age for decrypts; run it from '${BREW_DELEGATE_OWNER}' later if you want the CLI." >&2
     else
         echo "🔐 Installing age"
         brew install age </dev/null \

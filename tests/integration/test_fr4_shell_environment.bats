@@ -133,17 +133,18 @@ teardown() {
     }
 }
 
-# ── FR-4.8: Headless excludes shell frameworks (NEGATIVE) ───
+# ── FR-4.8: Headless keeps the shell frameworks dot_zshrc loads ───
 
-@test "FR-4.8: Given headless environment, when externals render, then shell frameworks are excluded" {
+@test "FR-4.8: Given headless environment, when externals render, then shell frameworks are still included" {
     # Given/When
     assert_template_renders ".chezmoiexternal.toml.tmpl" "ephemeral=false" "headless=true" "work=false" "personal=true"
 
-    # Then — oh-my-zsh, antigen, dircolors entries should be absent
-    # (gated by {{ if not .headless }} in template)
-    assert_rendered_excludes "oh-my-zsh|ohmyzsh"
-    assert_rendered_excludes "antigen"
-    assert_rendered_excludes "dircolors"
+    # Then — dot_zshrc sources all three unconditionally, so a headless Mac
+    # (SSH-only) needs them as much as a desktop one. Inverted 2026-10-13: the
+    # old exclusion broke every headless login shell.
+    assert_rendered_contains ".local/share/oh-my-zsh" \
+        && assert_rendered_contains ".local/share/antigen" \
+        && assert_rendered_contains ".local/share/dircolors"
 }
 
 # ── FR-4.9: External archives have refresh periods ──────────
